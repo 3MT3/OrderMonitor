@@ -1,0 +1,451 @@
+{
+  "name": "OrderMonitor_AI",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const zamowienia = $input.all();\n\nreturn zamowienia.map(item => ({\n  json: {\n    numer_zamowienia: item.json.Numer_zamowienia,\n    data_zamowienia: item.json.Data_zamowienia,\n    status: item.json.Status,\n    komentarz: item.json.Komentarz,\n    ostatnia_aktualizacja: item.json.Ostatnia_aktualizacja\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "84c85cb3-31a7-4088-bddc-7f221c535b2d",
+      "name": "Analiza komentarzy"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst zamowienia = $input.all();\n\nreturn zamowienia.map(item => {\n  const komentarz = (item.json.komentarz || \"\").toLowerCase();\n  const status = (item.json.status || \"\").toLowerCase().trim();\n\n  let kategoria = \"Niejasny komentarz\";\n  let pewnosc = \"niska\";\n  let wymaga_weryfikacji = true;\n  let dzialanie = \"Ręcznie sprawdzić zamówienie.\";\n\n  // 1. Zamówienie zrealizowane\n  if (status === \"zrealizowane\") {\n    kategoria = \"Zrealizowane\";\n    pewnosc = \"wysoka\";\n    wymaga_weryfikacji = false;\n    dzialanie = \"Brak działania – zamówienie zostało zrealizowane.\";\n  }\n\n  // 2. Ponowna weryfikacja\n  else if (\n    /sprawdzić ponownie|sprawdzic ponownie|sprawdzić jutro|sprawdzic jutro|ponown.*weryfik/.test(komentarz) ||\n    /powinien już być|powinno już być|powinien byc|powinno byc/.test(komentarz)\n  ) {\n    kategoria = \"Do ponownej weryfikacji\";\n    pewnosc = \"wysoka\";\n    wymaga_weryfikacji = true;\n    dzialanie = \"Ponownie sprawdzić status i dostępność zamówienia.\";\n  }\n\n  // 3. Problem z klientem\n  else if (/klient|potwierdz|dane klienta/.test(komentarz)) {\n    kategoria = \"Problem z klientem\";\n    pewnosc = \"wysoka\";\n    wymaga_weryfikacji = false;\n    dzialanie = \"Skontaktować się z klientem.\";\n  }\n\n  // 4. Problem z dostawcą\n  else if (/dostawca.*(opóźni|opozni|przesun)|przesunął termin|przesunal termin/.test(komentarz)) {\n    kategoria = \"Problem z dostawcą\";\n    pewnosc = \"wysoka\";\n    wymaga_weryfikacji = false;\n    dzialanie = \"Skontaktować się z dostawcą i potwierdzić nowy termin.\";\n  }\n\n  // 5. Oczekiwanie na dostawę\n  else if (/oczekuj|czekamy|czekam/.test(komentarz)) {\n    kategoria = \"Oczekiwanie na dostawę\";\n    pewnosc = \"wysoka\";\n    wymaga_weryfikacji = false;\n    dzialanie = \"Zweryfikować przewidywany termin dostawy.\";\n  }\n\n  // 6. Brak towaru\n  else if (/brak.*towar|brak.*stan|nie ma.*towar/.test(komentarz)) {\n    kategoria = \"Brak towaru\";\n    pewnosc = \"wysoka\";\n    wymaga_weryfikacji = false;\n    dzialanie = \"Sprawdzić dostępność towaru w magazynach.\";\n  }\n\n  return {\n    json: {\n      ...item.json,\n      kategoria,\n      pewnosc,\n      wymaga_weryfikacji,\n      sugerowane_dzialanie: dzialanie\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        0
+      ],
+      "id": "c4974531-3e3d-453f-8cf0-d1b3a632a9f7",
+      "name": "Klasyfikacja przyczyn"
+    },
+    {
+      "parameters": {
+        "jsCode": "const zamowienia = $input.all().filter(item =>\n  String(item.json.status || \"\").toLowerCase().trim() !== \"zrealizowane\"\n);\n\nconst raport = zamowienia.map(item => {\n  const z = item.json;\n\n  return {\n    pozycja_w_rankingu: z.pozycja_w_rankingu,\n    numer_zamowienia: z.numer_zamowienia,\n    data_zamowienia: z.data_zamowienia,\n    dni_od_zamowienia: z.dni_od_zamowienia,\n    dni_od_aktualizacji: z.dni_od_aktualizacji,\n    status: z.status,\n    kategoria: z.kategoria,\n    priorytet: z.priorytet,\n    uzasadnienie_priorytetu: z.uzasadnienie_priorytetu,\n    pewnosc: z.pewnosc,\n    wymaga_weryfikacji: z.wymaga_weryfikacji,\n    sugerowane_dzialanie: z.sugerowane_dzialanie,\n    komentarz: z.komentarz,\n    ostatnia_aktualizacja: z.ostatnia_aktualizacja\n  };\n});\n\nconst do_weryfikacji = raport.filter(z => z.wymaga_weryfikacji);\n\nreturn [{\n  json: {\n    liczba_zamowien: raport.length,\n    liczba_do_weryfikacji: do_weryfikacji.length,\n    liczba_niejasnych: raport.filter(\n      z => z.kategoria === \"Niejasny komentarz\"\n    ).length,\n\n    liczba_krytycznych: raport.filter(\n      z => z.priorytet === \"Krytyczny\"\n    ).length,\n\n    liczba_wysokich: raport.filter(\n      z => z.priorytet === \"Wysoki\"\n    ).length,\n\n    liczba_srednich: raport.filter(\n      z => z.priorytet === \"Średni\"\n    ).length,\n\n    liczba_niskich: raport.filter(\n      z => z.priorytet === \"Niski\"\n    ).length,\n\n    zamowienia_do_weryfikacji: do_weryfikacji,\n    wszystkie_zamowienia: raport,\n    data_raportu: new Date().toISOString(),\nklucz_raportu: raport\n  .map(z => [\n    z.numer_zamowienia,\n    z.status,\n    z.kategoria,\n    z.priorytet,\n    z.ostatnia_aktualizacja\n  ].join(\"~\"))\n  .sort()\n  .join(\"|\")\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        -16
+      ],
+      "id": "8ea293bb-ca57-4e1c-9e36-7804867c7bbc",
+      "name": "Przygotowanie raportu"
+    },
+    {
+      "parameters": {
+        "sendTo": "demo@example.com",
+        "subject": "OrderMonitor – raport niezrealizowanych zamówień",
+        "emailType": "text",
+        "message": "={{ `RAPORT ORDERMONITOR  Liczba przeanalizowanych zamówień: ${$node[\"Przygotowanie raportu\"].json.liczba_zamowien}  Zamówienia wymagające weryfikacji: ${$node[\"Przygotowanie raportu\"].json.liczba_do_weryfikacji}  Niejasne komentarze: ${$node[\"Przygotowanie raportu\"].json.liczba_niejasnych}  SZCZEGÓŁY ZAMÓWIEŃ:  ${$node[\"Przygotowanie raportu\"].json.zamowienia_do_weryfikacji.map(z => `Numer: ${z.numer_zamowienia} Kategoria: ${z.kategoria} Komentarz: ${z.komentarz} Sugerowane działanie: ${z.sugerowane_dzialanie}` ).join(\"\\n\\n\")}  Raport wygenerowany automatycznie przez OrderMonitor.` }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2384,
+        -96
+      ],
+      "id": "cffa557c-0932-4ab2-9419-0be0a03cf07f",
+      "name": "Wysłanie raportu e-mail"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "0cb06997-f0fa-4ef6-9eab-2608428d93f7",
+              "leftValue": "={{ $json.liczba_do_weryfikacji }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "4875a29b-7e63-4548-84e8-be6d6e617e9d",
+              "leftValue": "={{$json.wyslac_powiadomienie}}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1936,
+        -16
+      ],
+      "id": "ca8a0a67-5a20-469a-8bdf-909abfe88d4c",
+      "name": "Czy są zamówienia do weryfikacji?"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "OrderMonitor_AI"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "zamówienia"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        224,
+        0
+      ],
+      "id": "88e4f4c9-c31c-4471-a400-4080e0d21e88",
+      "name": "Pobranie zamówień"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "dc030518-f5fc-465b-92a7-f375e8a8f5a8",
+      "name": "Codzienny monitoring zamówień"
+    },
+    {
+      "parameters": {
+        "jsCode": "const zamowienia = $input.all();\n\nconst dzis = new Date();\ndzis.setUTCHours(0, 0, 0, 0);\n\nfunction liczbaDni(data) {\n  if (!data) return null;\n\n  const czesci = data.split(\"-\").map(Number);\n\n  if (czesci.length !== 3 || czesci.some(Number.isNaN)) {\n    return null;\n  }\n\n  const dataUTC = Date.UTC(czesci[0], czesci[1] - 1, czesci[2]);\n  const dzisUTC = Date.UTC(\n    dzis.getUTCFullYear(),\n    dzis.getUTCMonth(),\n    dzis.getUTCDate()\n  );\n\n  return Math.floor((dzisUTC - dataUTC) / 86400000);\n}\n\nreturn zamowienia.map(item => {\n  const z = item.json;\n\n  const dni_od_zamowienia = liczbaDni(z.data_zamowienia);\n  const dni_od_aktualizacji = liczbaDni(z.ostatnia_aktualizacja);\n\n  let priorytet = \"Nieokreślony\";\n  let uzasadnienie = \"Brak poprawnej daty aktualizacji.\";\n\n  if (dni_od_aktualizacji !== null && dni_od_aktualizacji >= 0) {\n\n    if (dni_od_aktualizacji >= 7) {\n      priorytet = \"Krytyczny\";\n      uzasadnienie = \"Brak aktualizacji od co najmniej 7 dni.\";\n\n    } else if (\n      z.kategoria === \"Niejasny komentarz\" ||\n      (z.wymaga_weryfikacji === true && dni_od_aktualizacji >= 2) ||\n      dni_od_aktualizacji >= 4\n    ) {\n      priorytet = \"Wysoki\";\n\n      if (z.kategoria === \"Niejasny komentarz\") {\n        uzasadnienie = \"Niejasny komentarz wymaga ręcznej kontroli.\";\n      } else if (z.wymaga_weryfikacji === true) {\n        uzasadnienie = \"Zamówienie wymaga ponownej weryfikacji.\";\n      } else {\n        uzasadnienie = \"Brak aktualizacji od 4–6 dni.\";\n      }\n\n    } else if (dni_od_aktualizacji >= 2) {\n      priorytet = \"Średni\";\n      uzasadnienie = \"Brak aktualizacji od 2–3 dni.\";\n\n    } else {\n      priorytet = \"Niski\";\n      uzasadnienie = \"Zamówienie było aktualizowane w ciągu ostatnich 1–2 dni.\";\n    }\n  }\n\n  return {\n    json: {\n      ...z,\n      dni_od_zamowienia,\n      dni_od_aktualizacji,\n      priorytet,\n      uzasadnienie_priorytetu: uzasadnienie\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        0
+      ],
+      "id": "2d0ffd5c-d564-40fe-8994-84168820371a",
+      "name": "Ocena wieku i priorytetu"
+    },
+    {
+      "parameters": {
+        "jsCode": "const zamowienia = $input.all();\n\nconst poziomy = {\n  \"Krytyczny\": 1,\n  \"Wysoki\": 2,\n  \"Średni\": 3,\n  \"Niski\": 4\n};\n\nzamowienia.sort((a, b) => {\n  const priorytetA = poziomy[a.json.priorytet] || 5;\n  const priorytetB = poziomy[b.json.priorytet] || 5;\n\n  if (priorytetA !== priorytetB) {\n    return priorytetA - priorytetB;\n  }\n\n  return (b.json.dni_od_aktualizacji || 0) -\n         (a.json.dni_od_aktualizacji || 0);\n});\n\nreturn zamowienia.map((item, index) => ({\n  json: {\n    ...item.json,\n    pozycja_w_rankingu: index + 1\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        -16
+      ],
+      "id": "423f762d-67b4-4311-b0d6-361163a286b1",
+      "name": "Ranking pilności zamówień"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "OrderMonitor_AI"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 841626569,
+          "mode": "list",
+          "cachedResultName": "raporty"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1536,
+        -32
+      ],
+      "id": "44383167-1c1b-46b2-8ba2-85ee740061e9",
+      "name": "Pobranie poprzedniego raportu",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const aktualny = $('Przygotowanie raportu').first().json;\nconst poprzednie = $input.all();\n\nfunction normalizujKlucz(klucz) {\n  return String(klucz || '')\n    .split('|')\n    .map(x => x.trim())\n    .filter(x => x !== '')\n    .sort()\n    .join('|');\n}\n\nconst aktualnyKlucz = normalizujKlucz(aktualny.klucz_raportu);\n\nconst istnieje = poprzednie.some(item => {\n  const poprzedniKlucz = normalizujKlucz(item.json.Klucz_raportu);\n\n  return poprzedniKlucz !== '' &&\n    poprzedniKlucz === aktualnyKlucz;\n});\n\nreturn [{\n  json: {\n    ...aktualny,\n    czy_raport_juz_istnieje: istnieje,\n    wyslac_powiadomienie: !istnieje\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1712,
+        -16
+      ],
+      "id": "c2eca9e9-6096-410d-ac63-d9bace1c0283",
+      "name": "Porównanie kluczy raportów"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "OrderMonitor_AI"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 841626569,
+          "mode": "list",
+          "cachedResultName": "raporty"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Zamowienia_do_weryfikacji": "={{ JSON.stringify($json.zamowienia_do_weryfikacji) }}",
+            "Liczba_zamowien": "={{ $json.liczba_zamowien }}",
+            "Liczba_do_weryfikacji": "={{ $json.liczba_do_weryfikacji }}",
+            "Liczba_niejasnych": "={{ $json.liczba_niejasnych }}",
+            "Data_raportu": "={{ $json.data_raportu }}",
+            "Klucz_raportu": "={{ $json.klucz_raportu }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Data_raportu",
+              "displayName": "Data_raportu",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Liczba_zamowien",
+              "displayName": "Liczba_zamowien",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Liczba_do_weryfikacji",
+              "displayName": "Liczba_do_weryfikacji",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Liczba_niejasnych",
+              "displayName": "Liczba_niejasnych",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Zamowienia_do_weryfikacji",
+              "displayName": "Zamowienia_do_weryfikacji",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Klucz_raportu",
+              "displayName": "Klucz_raportu",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2208,
+        -96
+      ],
+      "id": "2be768bf-5e9b-4ec4-9c00-56dd3ccb5e04",
+      "name": "Zapis raportu"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Analiza komentarzy": {
+      "main": [
+        [
+          {
+            "node": "Klasyfikacja przyczyn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Klasyfikacja przyczyn": {
+      "main": [
+        [
+          {
+            "node": "Ocena wieku i priorytetu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Przygotowanie raportu": {
+      "main": [
+        [
+          {
+            "node": "Pobranie poprzedniego raportu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy są zamówienia do weryfikacji?": {
+      "main": [
+        [
+          {
+            "node": "Zapis raportu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobranie zamówień": {
+      "main": [
+        [
+          {
+            "node": "Analiza komentarzy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Codzienny monitoring zamówień": {
+      "main": [
+        [
+          {
+            "node": "Pobranie zamówień",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ocena wieku i priorytetu": {
+      "main": [
+        [
+          {
+            "node": "Ranking pilności zamówień",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ranking pilności zamówień": {
+      "main": [
+        [
+          {
+            "node": "Przygotowanie raportu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Porównanie kluczy raportów": {
+      "main": [
+        [
+          {
+            "node": "Czy są zamówienia do weryfikacji?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobranie poprzedniego raportu": {
+      "main": [
+        [
+          {
+            "node": "Porównanie kluczy raportów",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zapis raportu": {
+      "main": [
+        [
+          {
+            "node": "Wysłanie raportu e-mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "DEMO_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "id": "XlpzzRRoMmtH4xWh",
+  "tags": []
+}
