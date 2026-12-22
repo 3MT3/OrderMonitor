@@ -44,3 +44,19 @@ Możliwe kierunki rozwoju
 •	Dodanie modułu AI do analizy niejednoznacznych komentarzy.
 •	Historia zmian statusów i przyczyn opóźnień.
 •	Panel podsumowujący sytuację zamówień.
+## Screenshots
+
+### 1. Workflow overview
+![Workflow overview](Screenshots/01-workflow-overview.png)
+
+### 2. Classification logic
+![Classification logic](Screenshots/02-classification-logic.png)
+
+### 3. Priority analysis
+![Priority analysis](Screenshots/03-priority-analysis.png)
+
+### 4. Report generation
+![Report generation](Screenshots/04-report-generation.png)
+
+### 5. Email notification
+![Email notification](Screenshots/05-email-notification.png)
